@@ -1,0 +1,82 @@
+name: 낱알 자료 받기
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 식약처 낱알식별 자료 받기
+        env:
+          KEY: ${{ secrets.DATA_GO_KR_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, time, urllib.parse, urllib.request
+          key = os.environ.get("KEY", "").strip()
+          if not key:
+              sys.exit("비밀 보관함에 DATA_GO_KR_KEY가 없습니다")
+          if "%" in key:                      # Encoding 키를 넣었어도 동작하게
+              key = urllib.parse.unquote(key)
+          base = "https://apis.data.go.kr/1471000/"
+          svcs = ["MdcinGrnIdntfcInfoService03/getMdcinGrnIdntfcInfoList03",
+                  "MdcinGrnIdntfcInfoService02/getMdcinGrnIdntfcInfoList02",
+                  "MdcinGrnIdntfcInfoService01/getMdcinGrnIdntfcInfoList01"]
+
+          def call(svc, page):
+              q = urllib.parse.urlencode({"serviceKey": key, "pageNo": page,
+                                          "numOfRows": 100, "type": "json"})
+              for attempt in range(4):
+                  try:
+                      raw = urllib.request.urlopen(base + svc + "?" + q, timeout=60).read().decode("utf-8", "replace")
+                      return json.loads(raw)
+                  except json.JSONDecodeError:
+                      print("응답이 JSON이 아님:", raw[:400]); return None
+                  except Exception as e:
+                      print("재시도", attempt + 1, e); time.sleep(5)
+              return None
+
+          def items_of(js):
+              body = (js or {}).get("body") or (js or {}).get("response", {}).get("body") or {}
+              it = body.get("items") or []
+              if isinstance(it, dict): it = it.get("item") or []
+              if isinstance(it, dict): it = [it]
+              return body, it
+
+          svc = None
+          for s in svcs:
+              js = call(s, 1); body, it = items_of(js)
+              if it:
+                  svc = s; break
+              print(s, "실패:", json.dumps(js, ensure_ascii=False)[:400])
+          if not svc:
+              sys.exit("모든 주소 실패 — 인증키 승인 대기 중이거나 키가 다를 수 있습니다")
+
+          total = int(body.get("totalCount") or 0)
+          print("사용 주소:", svc, "전체", total, "건")
+          rows = list(it); page = 2
+          while len(rows) < total:
+              js = call(svc, page); _, it = items_of(js)
+              if not it: print("빈 페이지", page); break
+              rows += it; page += 1
+              if page % 20 == 0: print(len(rows), "/", total)
+              time.sleep(0.2)
+
+          os.makedirs("data", exist_ok=True)
+          with open("data/pills.json", "w", encoding="utf-8") as f:
+              json.dump(rows, f, ensure_ascii=False)
+          print("저장 완료:", len(rows), "건, 항목:", sorted(rows[0].keys()))
+          PY
+
+      - name: 저장소에 올리기
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add data/pills.json
+          git commit -m "낱알식별 자료 갱신" || echo "바뀐 것 없음"
+          git push
