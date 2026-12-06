@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>알약 찾기</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,"Noto Sans KR",sans-serif;background:#f4f5f7;color:#111;font-size:16px}
+  header{background:#0b6b4f;color:#fff;padding:12px 14px;display:flex;align-items:center;justify-content:space-between}
+  header h1{font-size:19px;margin:0}
+  #ver{font-size:11px;opacity:.7}
+  main{padding:12px;max-width:640px;margin:0 auto}
+  .card{background:#fff;border-radius:14px;padding:12px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  .row{display:flex;gap:10px;align-items:center}
+  .shot{display:flex;gap:10px}
+  .shot label{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;background:#0b6b4f;color:#fff;border-radius:12px;padding:14px;font-size:17px;font-weight:600}
+  .shot label.sub{background:#e7efec;color:#0b6b4f}
+  .shot input{display:none}
+  #prev{width:100%;border-radius:10px;margin-top:10px;display:none;background:#ddd}
+  #msg{font-size:14px;color:#555;margin-top:8px}
+  h2{font-size:15px;margin:4px 0 8px;color:#333}
+  .chips{display:flex;flex-wrap:wrap;gap:6px}
+  .chip{border:1.5px solid #cfd6d3;background:#fff;border-radius:18px;padding:6px 11px;font-size:14px;display:flex;align-items:center;gap:5px}
+  .chip.on{border-color:#0b6b4f;background:#e3f2ec;color:#0b6b4f;font-weight:700}
+  .chip.auto::after{content:"자동";font-size:10px;background:#0b6b4f;color:#fff;border-radius:6px;padding:1px 4px;margin-left:2px}
+  .sw{width:14px;height:14px;border-radius:50%;border:1px solid #999;display:inline-block}
+  #imp{width:100%;font-size:22px;padding:10px 12px;border:1.5px solid #cfd6d3;border-radius:10px;text-transform:uppercase;letter-spacing:1px}
+  .hint{font-size:12px;color:#777;margin-top:4px}
+  #count{font-size:14px;color:#555;margin:6px 2px}
+  .res{display:flex;gap:10px;background:#fff;border-radius:12px;padding:10px;margin-bottom:8px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .res img{width:110px;height:62px;object-fit:contain;background:#eee;border-radius:6px;flex:none}
+  .res .t{font-weight:700;font-size:15px;line-height:1.3}
+  .res .s{font-size:13px;color:#555;margin-top:3px;line-height:1.4}
+  .res .imp{font-family:monospace;background:#f1f1f1;border-radius:4px;padding:0 4px}
+  .res a{color:#0b6b4f;font-size:13px}
+  .badge{font-size:11px;border-radius:5px;padding:1px 5px;margin-left:4px;background:#eee}
+  .badge.etc{background:#fde8e8;color:#b42318}
+  .reset{border:none;background:none;color:#0b6b4f;font-size:14px;text-decoration:underline}
+</style>
+</head>
+<body>
+<header><h1>💊 알약 찾기</h1><span id="ver">v1</span></header>
+<main>
+  <div class="card">
+    <div class="shot">
+      <label>📷 사진 찍기<input id="cam" type="file" accept="image/*" capture="environment"></label>
+      <label class="sub">🖼 앨범<input id="gal" type="file" accept="image/*"></label>
+    </div>
+    <canvas id="prev"></canvas>
+    <div id="msg">알약 한 알을 회색 쟁반이나 단색 바탕 <b>한가운데</b>에 놓고 가까이 찍으세요. 모양과 색이 자동으로 채워집니다.</div>
+  </div>
+
+  <div class="card">
+    <h2>각인 문자 (앞·뒤 순서 상관없이)</h2>
+    <input id="imp" placeholder="예: YH LT" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    <div class="hint">보이는 글자·숫자만 넣으세요. 분할선·마크는 넣지 않아도 됩니다.</div>
+  </div>
+
+  <div class="card">
+    <h2>모양</h2><div class="chips" id="shapes"></div>
+    <h2 style="margin-top:12px">색 (두 색이면 둘 다)</h2><div class="chips" id="colors"></div>
+    <h2 style="margin-top:12px">제형</h2><div class="chips" id="forms"></div>
+    <h2 style="margin-top:12px">분할선</h2><div class="chips" id="lines"></div>
+    <div style="text-align:right;margin-top:8px"><button class="reset" id="reset">조건 모두 지우기</button></div>
+  </div>
+
+  <div id="count">자료 불러오는 중…</div>
+  <div id="list"></div>
+</main>
+
+<script>
+// 알약 사진 분석: 모양·색 추정 (브라우저와 Node 시험 양쪽에서 씀)
+const PillVision = (() => {
+  // 사진(RGBA)에서 알약 영역 찾기: 가장자리(배경) 색과 다른 덩어리 중 가운데에 가장 가까운 큰 것
+  function segment(d, W, H){
+    // 1) 배경색: 가장자리 픽셀의 중앙값
+    const rs = [], gs = [], bs = [];
+    const push = (x, y) => { const i = (y * W + x) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]); };
+    for(let x = 0; x < W; x += 2){ push(x, 0); push(x, 1); push(x, H - 1); push(x, H - 2); }
+    for(let y = 0; y < H; y += 2){ push(0, y); push(1, y); push(W - 1, y); push(W - 2, y); }
+    const med = a => a.sort((p, q) => p - q)[a.length >> 1];
+    const bg = [med(rs), med(gs), med(bs)];
+    // 배경 흔들림 정도
+    const dev = [];
+    for(let k = 0; k < rs.length; k += 3) dev.push(Math.abs(rs[k] - bg[0]) + Math.abs(gs[k] - bg[1]) + Math.abs(bs[k] - bg[2]));
+    const thr = Math.max(45, med(dev.slice()) * 3 + 25);
+    // 2) 배경과 다른 픽셀 (밝기 차이보다 색·명도 차이 합)
+    const m = new Uint8Array(W * H);
+    for(let p = 0, i = 0; p < W * H; p++, i += 4){
+      const dd = Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]);
+      if(dd > thr) m[p] = 1;
+    }
+    // 3) 잡티 정리 (닫기: 팽창 후 침식)
+    const dil = (src, r) => { const o = new Uint8Array(W * H);
+      for(let y = 0; y < H; y++) for(let x = 0; x < W; x++){ if(!src[y * W + x]) continue;
+        for(let yy = Math.max(0, y - r); yy <= Math.min(H - 1, y + r); yy++) for(let xx = Math.max(0, x - r); xx <= Math.min(W - 1, x + r); xx++) o[yy * W + xx] = 1; }
+      return o; };
+    const ero = (src, r) => { const inv = new Uint8Array(W * H); for(let p = 0; p < W * H; p++) inv[p] = src[p] ? 0 : 1; const di = dil(inv, r); const o = new Uint8Array(W * H); for(let p = 0; p < W * H; p++) o[p] = di[p] ? 0 : 1; return o; };
+    let mm = ero(dil(m, 2), 2);
+    // 4) 덩어리 나누기, 가운데 가까운 큰 덩어리
+    const lab = new Int32Array(W * H).fill(-1), comps = [];
+    for(let p = 0; p < W * H; p++){
+      if(!mm[p] || lab[p] >= 0) continue;
+      const id = comps.length, st = [p]; lab[p] = id; let n = 0, sx = 0, sy = 0, touch = false;
+      while(st.length){ const q = st.pop(), x = q % W, y = (q / W) | 0; n++; sx += x; sy += y;
+        if(x === 0 || y === 0 || x === W - 1 || y === H - 1) touch = true;
+        for(const nb of [q - 1, q + 1, q - W, q + W]){ if(nb < 0 || nb >= W * H) continue; if(Math.abs((nb % W) - x) > 1) continue; if(mm[nb] && lab[nb] < 0){ lab[nb] = id; st.push(nb); } } }
+      comps.push({ id, n, cx: sx / n, cy: sy / n, touch });
+    }
+    const minN = W * H * 0.003;
+    // 화면 한가운데 픽셀을 품은 덩어리가 있으면 그것
+    const cId = lab[((H / 2) | 0) * W + ((W / 2) | 0)];
+    let best = cId >= 0 && comps[cId].n >= minN ? comps[cId] : null, bestS = best ? Infinity : -1;
+    for(const c of comps){ if(c.n < minN) continue;
+      const dist = Math.hypot(c.cx - W / 2, c.cy - H / 2) / Math.hypot(W / 2, H / 2);
+      const s = c.n * (1 - dist) * (c.touch ? 0.3 : 1);
+      if(s > bestS){ bestS = s; best = c; } }
+    if(!best) return null;
+    const mask = new Uint8Array(W * H);
+    for(let p = 0; p < W * H; p++) if(lab[p] === best.id) mask[p] = 1;
+    // 구멍 메우기 (글자·반사로 생긴 구멍): 바깥에서 닿지 않는 빈칸은 알약
+    const out = new Uint8Array(W * H), st = [];
+    for(let x = 0; x < W; x++){ st.push(x, (H - 1) * W + x); } for(let y = 0; y < H; y++){ st.push(y * W, y * W + W - 1); }
+    while(st.length){ const q = st.pop(); if(out[q] || mask[q]) continue; out[q] = 1; const x = q % W;
+      if(x > 0) st.push(q - 1); if(x < W - 1) st.push(q + 1); if(q >= W) st.push(q - W); if(q < W * (H - 1)) st.push(q + W); }
+    for(let p = 0; p < W * H; p++) if(!out[p]) mask[p] = 1;
+    return { mask, bg };
+  }
+
+  // 모양: 주축 방향 길이/폭, 채움 비율, 꼭짓점 수
+  function shape(mask, W, H){
+    let n = 0, sx = 0, sy = 0;
+    for(let p = 0; p < W * H; p++) if(mask[p]){ n++; sx += p % W; sy += (p / W) | 0; }
+    const cx = sx / n, cy = sy / n;
+    let xx = 0, yy = 0, xy = 0;
+    for(let p = 0; p < W * H; p++) if(mask[p]){ const dx = p % W - cx, dy = ((p / W) | 0) - cy; xx += dx * dx; yy += dy * dy; xy += dx * dy; }
+    const ang = 0.5 * Math.atan2(2 * xy, xx - yy), ux = Math.cos(ang), uy = Math.sin(ang);
+    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    const pts = [];
+    for(let p = 0; p < W * H; p++) if(mask[p]){ const dx = p % W - cx, dy = ((p / W) | 0) - cy; const a = dx * ux + dy * uy, b = -dx * uy + dy * ux;
+      if(a < a0) a0 = a; if(a > a1) a1 = a; if(b < b0) b0 = b; if(b > b1) b1 = b; }
+    const L = a1 - a0 + 1, Wd = b1 - b0 + 1, aspect = L / Wd, fill = n / (L * Wd);
+    // 볼록 껍질 → 꼭짓점 수 (각이 진 곳만)
+    for(let p = 0; p < W * H; p++){ if(!mask[p]) continue; const x = p % W, y = (p / W) | 0;
+      if(x === 0 || y === 0 || x === W - 1 || y === H - 1 || !mask[p - 1] || !mask[p + 1] || !mask[p - W] || !mask[p + W]) pts.push([x, y]); }
+    const hull = convexHull(pts), corners = countCorners(hull, Math.sqrt(n));
+    let guess = [];
+    if(aspect < 1.15){
+      if(corners === 3) guess = ["삼각형", "원형"];
+      else if(corners === 4) guess = fill > 0.85 ? ["사각형", "마름모형"] : ["마름모형", "사각형"];
+      else if(corners === 5) guess = ["오각형", "원형"];
+      else if(corners === 6) guess = ["육각형", "원형"];
+      else if(corners >= 7 && corners <= 9 && fill > 0.8) guess = ["팔각형", "원형"];
+      else guess = ["원형", "팔각형"];
+    } else if(aspect < 1.3){
+      guess = corners === 3 ? ["삼각형", "타원형"] : ["타원형", "원형"];
+    } else {
+      guess = fill > 0.83 ? ["장방형", "타원형"] : ["타원형", "장방형"];
+    }
+    return { guess, aspect, fill, corners, L, W: Wd, cx, cy, ux, uy };
+  }
+
+  function convexHull(P){
+    if(P.length < 3) return P;
+    P = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    const lo = [], up = [];
+    for(const p of P){ while(lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+    for(let i = P.length - 1; i >= 0; i--){ const p = P[i]; while(up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+    up.pop(); lo.pop(); return lo.concat(up);
+  }
+  // 껍질 둘레를 따라 방향이 크게 꺾이는 곳 수
+  function countCorners(hull, scale){
+    if(hull.length < 3) return 0;
+    // 일정 간격으로 다시 찍기
+    const per = [], seg = []; let tot = 0;
+    for(let i = 0; i < hull.length; i++){ const a = hull[i], b = hull[(i + 1) % hull.length]; const l = Math.hypot(b[0] - a[0], b[1] - a[1]); seg.push(l); tot += l; }
+    const N = 72, step = tot / N; let i = 0, acc = 0;
+    for(let k = 0; k < N; k++){ const t = k * step; while(acc + seg[i] < t){ acc += seg[i]; i = (i + 1) % hull.length; }
+      const a = hull[i], b = hull[(i + 1) % hull.length], f = seg[i] ? (t - acc) / seg[i] : 0; per.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]); }
+    const turn = [];
+    for(let k = 0; k < N; k++){ const p = per[(k - 3 + N) % N], q = per[k], r = per[(k + 3) % N];
+      let t = Math.atan2(r[1] - q[1], r[0] - q[0]) - Math.atan2(q[1] - p[1], q[0] - p[0]);
+      while(t > Math.PI) t -= 2 * Math.PI; while(t < -Math.PI) t += 2 * Math.PI; turn.push(Math.abs(t)); }
+    // 꺾임이 평균보다 뚜렷한 봉우리 수
+    const meanT = turn.reduce((s, v) => s + v, 0) / N; let c = 0;
+    for(let k = 0; k < N; k++){ const v = turn[k]; if(v > meanT * 2.2 && v > 0.35 && v >= turn[(k - 1 + N) % N] && v > turn[(k + 1) % N]) c++; }
+    return c;
+  }
+
+  // 색 이름 (식약처 분류: 하양 노랑 주황 분홍 빨강 갈색 연두 초록 청록 파랑 남색 자주 보라 회색 검정)
+  function colorName(r, g, b){
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx / 255, s = mx ? (mx - mn) / mx : 0;
+    let h = 0; if(mx !== mn){ if(mx === r) h = 60 * (((g - b) / (mx - mn)) % 6); else if(mx === g) h = 60 * ((b - r) / (mx - mn) + 2); else h = 60 * ((r - g) / (mx - mn) + 4); } if(h < 0) h += 360;
+    if(v < 0.2) return "검정";
+    if(s < 0.13) return v > 0.7 ? "하양" : (v > 0.35 ? "회색" : "검정");
+    if(s < 0.22 && v > 0.8) { if(h < 70 && h > 35) return "노랑"; if(h < 35 || h > 330) return "분홍"; return "하양"; }
+    if(h < 12 || h >= 340){ if(v < 0.45) return "갈색"; return (s < 0.5 && v > 0.7) ? "분홍" : "빨강"; }
+    if(h < 38){ if(v < 0.6) return "갈색"; return (s < 0.4 && v > 0.8) ? "분홍" : "주황"; }
+    if(h < 68){ if(v < 0.5) return "갈색"; return "노랑"; }
+    if(h < 95) return "연두";
+    if(h < 160) return v < 0.35 ? "초록" : (h < 115 && v > 0.6 ? "연두" : "초록");
+    if(h < 195) return (h < 178 || v < 0.45) ? "초록" : "청록";
+    if(h < 245) return v < 0.4 ? "남색" : "파랑";
+    if(h < 285) return "보라";
+    if(h < 330) return (v > 0.75 && s < 0.45) ? "분홍" : "자주";
+    return "분홍";
+  }
+
+  // 알약 안쪽 색 (가장자리·반사광 빼고). 장축 방향 양쪽 절반 색도 따로
+  function colors(d, W, H, mask, sh, bg){
+    // 배경이 무채색이라고 보고 색 보정 (배경의 색 기운 제거)
+    const bm = (bg[0] + bg[1] + bg[2]) / 3, bal = bg.map(c => c > 30 ? bm / c : 1);
+    const halves = [[[], [], []], [[], [], []]];
+    const inner = r => r < 0.38;   // 장축 끝 가까이, 테두리 근처는 제외
+    for(let p = 0; p < W * H; p++){
+      if(!mask[p]) continue; const x = p % W, y = (p / W) | 0, dx = x - sh.cx, dy = y - sh.cy;
+      const a = (dx * sh.ux + dy * sh.uy) / sh.L, b = (-dx * sh.uy + dy * sh.ux) / sh.W;
+      if(Math.abs(b) > 0.3 || Math.abs(a) > 0.42 || Math.abs(a) < 0.04) continue;
+      const i = p * 4, r = Math.min(255, d[i] * bal[0]), g = Math.min(255, d[i + 1] * bal[1]), bb = Math.min(255, d[i + 2] * bal[2]);
+      const mx = Math.max(r, g, bb), mn = Math.min(r, g, bb);
+      if(mx > 245 && mx - mn < 25 && !inner(Math.abs(b))) continue;   // 반사광
+      const k = a < 0 ? 0 : 1; halves[k][0].push(r); halves[k][1].push(g); halves[k][2].push(bb);
+    }
+    const med = a => a.length ? a.sort((p, q) => p - q)[a.length >> 1] : 0;
+    const c = halves.map(h => [med(h[0]), med(h[1]), med(h[2])]);
+    const n0 = colorName(...c[0]), n1 = colorName(...c[1]);
+    const diff = Math.abs(c[0][0] - c[1][0]) + Math.abs(c[0][1] - c[1][1]) + Math.abs(c[0][2] - c[1][2]);
+    const two = n0 !== n1 && diff > 60;
+    return { names: two ? [n0, n1] : [n0], rgb: c, two };
+  }
+
+  function analyze(d, W, H){
+    const seg = segment(d, W, H);
+    if(!seg) return null;
+    const sh = shape(seg.mask, W, H);
+    const col = colors(d, W, H, seg.mask, sh, seg.bg);
+    // 두 색이고 길쭉하면 경질캡슐일 가능성
+    const form = (col.two && sh.aspect > 1.6) ? "경질캡슐" : "";
+    return { shape: sh.guess, colors: col.names, form, mask: seg.mask, info: { aspect: +sh.aspect.toFixed(2), fill: +sh.fill.toFixed(2), corners: sh.corners, rgb: col.rgb } };
+  }
+  return { analyze, colorName };
+})();
+
+</script>
+<script>
+const SHAPES = ["원형","타원형","장방형","삼각형","사각형","마름모형","오각형","육각형","팔각형","반원형","기타"];
+const COLORS = [["하양","#fff"],["노랑","#f5d90a"],["주황","#f38b1f"],["분홍","#f6a5c0"],["빨강","#d92d20"],["갈색","#8b5a2b"],["연두","#9bd34a"],["초록","#1f7a3d"],["청록","#14a3a3"],["파랑","#2e6be6"],["남색","#1f2a6b"],["자주","#9b2c6f"],["보라","#7a4fd0"],["회색","#999"],["검정","#222"],["투명","linear-gradient(135deg,#fff 50%,#cde 50%)"]];
+const FORMS = ["정제","경질캡슐","연질캡슐"];
+const LINES = ["없음","있음"];
+const st = { shape: new Set(), color: new Set(), form: new Set(), line: new Set(), auto: { shape: new Set(), color: new Set(), form: new Set() } };
+let DB = null, F = null, IMG = "";
+
+// ---------- 조건 칩 ----------
+function chips(id, items, key, multi){
+  const box = document.getElementById(id); box.innerHTML = "";
+  for(const it of items){
+    const name = Array.isArray(it) ? it[0] : it;
+    const b = document.createElement("button"); b.className = "chip"; b.dataset.v = name;
+    if(Array.isArray(it)){ const s = document.createElement("span"); s.className = "sw"; s.style.background = it[1]; b.appendChild(s); }
+    b.appendChild(document.createTextNode(name));
+    b.onclick = () => { const S = st[key];
+      if(S.has(name)) S.delete(name); else { if(!multi) S.clear(); if(multi && S.size >= 2) S.delete([...S][0]); S.add(name); }
+      st.auto[key] && st.auto[key].clear(); paint(); search(); };
+    box.appendChild(b);
+  }
+}
+function paint(){
+  for(const [id, key] of [["shapes","shape"],["colors","color"],["forms","form"],["lines","line"]])
+    for(const b of document.getElementById(id).children){
+      b.classList.toggle("on", st[key].has(b.dataset.v));
+      b.classList.toggle("auto", !!(st.auto[key] && st.auto[key].has(b.dataset.v)));
+    }
+}
+chips("shapes", SHAPES, "shape", false);
+chips("colors", COLORS, "color", true);
+chips("forms", FORMS, "form", false);
+chips("lines", LINES, "line", false);
+document.getElementById("reset").onclick = () => { for(const k of ["shape","color","form","line"]) st[k].clear(); for(const k in st.auto) st.auto[k].clear(); document.getElementById("imp").value = ""; paint(); search(); };
+
+// ---------- 자료 ----------
+const norm = s => (s || "").toUpperCase().replace(/십자분할선|분할선|마크/g, " ").replace(/[^0-9A-Z가-힣]/g, "");
+fetch("data/slim.json").then(r => r.json()).then(j => {
+  F = Object.fromEntries(j.f.map((k, i) => [k, i])); IMG = j.img;
+  DB = j.r.map(r => {
+    const form = /연질캡슐/.test(r[F.FORM_CODE_NAME]) ? "연질캡슐" : (/캡슐/.test(r[F.FORM_CODE_NAME]) ? "경질캡슐" : "정제");
+    const cols = (r[F.COLOR_CLASS1] + "," + r[F.COLOR_CLASS2]).split(",").map(s => s.trim()).filter(s => COLORS.some(c => c[0] === s));
+    const line = !!(r[F.LINE_FRONT] || r[F.LINE_BACK] || /분할선/.test(r[F.PRINT_FRONT] + r[F.PRINT_BACK]));
+    const t = new Set();
+    for(const side of [r[F.PRINT_FRONT], r[F.PRINT_BACK]]){ const w = (side || "").split(/\s+/).map(norm).filter(Boolean); w.forEach(v => t.add(v)); if(w.length > 1) t.add(w.join("")); }
+    return { r, f: norm(r[F.PRINT_FRONT]), b: norm(r[F.PRINT_BACK]), t: [...t], form, cols: [...new Set(cols)], line };
+  });
+  search();
+}).catch(e => { document.getElementById("count").textContent = "자료를 불러오지 못했습니다: " + e; });
+
+// ---------- 각인 비슷한 정도 ----------
+function lev(a, b){ if(!a.length) return b.length; if(!b.length) return a.length;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for(let i = 1; i <= a.length; i++){ const cur = [i];
+    for(let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur; }
+  return prev[b.length]; }
+const sim = (q, t) => t ? 1 - lev(q, t) / Math.max(q.length, t.length) : 0;
+function textScore(q, toks, x){
+  if(!q) return 0;
+  // 약의 각인 낱말들 (앞·뒤, 띄어쓰기 단위) + 앞·뒤 통째
+  const T = x.t;
+  // 입력 낱말마다 가장 비슷한 약 낱말
+  let avg = 0;
+  for(const t of toks){ let b = 0; for(const u of T){ const v = sim(t, u); if(v > b) b = v; } avg += b; }
+  avg /= toks.length;
+  // 전체 덮는 정도 (입력에 없는 각인이 많으면 조금 깎임)
+  const cover = Math.max(sim(q, x.f + x.b), sim(q, x.b + x.f));
+  return 0.75 * avg + 0.25 * cover;
+}
+const nearC = { "하양": ["회색","투명"], "회색": ["하양"], "노랑": ["주황","연두"], "주황": ["노랑","갈색","빨강"], "분홍": ["빨강","주황"], "빨강": ["분홍","주황"], "갈색": ["주황"], "연두": ["초록","노랑"], "초록": ["연두","청록"], "청록": ["초록","파랑"], "파랑": ["청록","남색"], "남색": ["파랑"], "보라": ["자주"], "자주": ["보라","분홍"] };
+const near = { "원형": ["팔각형","육각형"], "타원형": ["장방형","원형"], "장방형": ["타원형"], "사각형": ["마름모형"], "마름모형": ["사각형"], "팔각형": ["원형"], "육각형": ["원형"] };
+
+// ---------- 검색 ----------
+let timer = 0;
+document.getElementById("imp").addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(search, 150); });
+function search(){
+  if(!DB) return;
+  const raw = document.getElementById("imp").value;
+  const toks = raw.split(/\s+/).map(norm).filter(Boolean), q = toks.join("");
+  const sh = [...st.shape][0], cs = [...st.color], fm = [...st.form][0], ln = [...st.line][0];
+  if(!q && !sh && !cs.length && !fm && !ln){ document.getElementById("count").textContent = `전체 ${DB.length.toLocaleString()}개 약 · 사진을 찍거나 각인을 입력하세요`; document.getElementById("list").innerHTML = ""; return; }
+  const out = [];
+  for(const x of DB){
+    let s = 0;
+    if(q){ const t = textScore(q, toks, x); if(t < 0.4) continue; s += 2.5 * t; }
+    if(sh){ const d = x.r[F.DRUG_SHAPE]; s += d === sh ? 1 : ((near[sh] || []).includes(d) ? 0.4 : 0); }
+    if(cs.length){ let hit = 0; for(const c of cs) hit += x.cols.includes(c) ? 1 : ((nearC[c] || []).some(n => x.cols.includes(n)) ? 0.5 : 0);
+      s += 1.2 * hit / Math.max(cs.length, x.cols.length || 1); }
+    if(fm) s += x.form === fm ? 0.6 : 0;
+    if(ln) s += (ln === "있음") === x.line ? 0.3 : 0;
+    out.push([s, x]);
+  }
+  out.sort((a, b) => b[0] - a[0]);
+  document.getElementById("count").textContent = `비슷한 순 상위 ${Math.min(30, out.length)}개 (조건에 걸린 약 ${out.length.toLocaleString()}개)`;
+  document.getElementById("list").innerHTML = out.slice(0, 30).map(([s, x]) => {
+    const r = x.r, imp = [r[F.PRINT_FRONT], r[F.PRINT_BACK]].filter(Boolean).map(v => `<span class="imp">${esc(v)}</span>`).join(" / ") || "각인 없음";
+    const size = r[F.LENG_LONG] ? ` · ${r[F.LENG_LONG]}×${r[F.LENG_SHORT]}mm` : "";
+    return `<div class="res"><img loading="lazy" src="${IMG + esc(r[F.ITEM_IMAGE])}" alt="">
+      <div><div class="t">${esc(r[F.ITEM_NAME])}<span class="badge ${r[F.ETC_OTC_NAME] === "전문의약품" ? "etc" : ""}">${esc(r[F.ETC_OTC_NAME].replace("의약품", ""))}</span></div>
+      <div class="s">${esc(r[F.ENTP_NAME])}<br>${imp}<br>${esc(r[F.DRUG_SHAPE])} · ${esc(x.cols.join("+"))} · ${esc(r[F.FORM_CODE_NAME])}${size}</div>
+      <a href="https://nedrug.mfds.go.kr/pbp/CCBBB01/getItemDetail?itemSeq=${esc(r[F.ITEM_SEQ])}" target="_blank">식약처 상세 ›</a></div></div>`;
+  }).join("");
+}
+const esc = s => String(s || "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ---------- 사진 분석 ----------
+for(const id of ["cam","gal"]) document.getElementById(id).addEventListener("change", e => { const f = e.target.files[0]; if(f) loadPhoto(f); e.target.value = ""; });
+async function loadPhoto(file){
+  const msg = document.getElementById("msg"); msg.textContent = "분석 중…";
+  const bmp = await createImageBitmap(file);
+  // 가운데 정사각형만, 360px로 줄여 분석
+  const side = Math.min(bmp.width, bmp.height), N = 360;
+  const c = document.getElementById("prev"); c.width = N; c.height = N; c.style.display = "block";
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, N, N);
+  const id = x.getImageData(0, 0, N, N);
+  const r = PillVision.analyze(id.data, N, N);
+  if(!r){ msg.textContent = "알약을 찾지 못했습니다. 단색 바탕 한가운데에 한 알만 놓고 가까이 다시 찍어 주세요."; return; }
+  // 찾은 알약 테두리 표시
+  const o = x.getImageData(0, 0, N, N);
+  for(let p = 0; p < N * N; p++){ if(!r.mask[p]) continue; const xx = p % N;
+    const edge = xx === 0 || xx === N - 1 || !r.mask[p - 1] || !r.mask[p + 1] || !r.mask[p - N] || !r.mask[p + N];
+    if(edge){ o.data[p * 4] = 0; o.data[p * 4 + 1] = 255; o.data[p * 4 + 2] = 90; } }
+  x.putImageData(o, 0, 0);
+  st.shape = new Set([r.shape[0]]); st.color = new Set(r.colors); st.form = new Set(r.form ? [r.form] : []);
+  st.auto = { shape: new Set([r.shape[0]]), color: new Set(r.colors), form: new Set(r.form ? [r.form] : []) };
+  msg.innerHTML = `자동 판별: <b>${r.shape[0]}</b> · <b>${r.colors.join("+")}</b>${r.form ? " · <b>" + r.form + "</b>" : ""} (초록 테두리가 알약과 맞는지 보세요. 틀리면 아래에서 눌러 고치면 됩니다)`;
+  paint(); search();
+  document.getElementById("imp").focus();
+}
+</script>
+</body>
+</html>
