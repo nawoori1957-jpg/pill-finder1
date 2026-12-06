@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>알약 찾기</title>
+<title>약 파인더</title>
+<meta name="theme-color" content="#0b6b4f">
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:-apple-system,"Noto Sans KR",sans-serif;background:#f4f5f7;color:#111;font-size:16px}
@@ -40,7 +41,7 @@
 </style>
 </head>
 <body>
-<header><h1>💊 알약 찾기</h1><span id="ver">v1</span></header>
+<header><h1>💊 약 파인더</h1><span id="ver">v1.1</span></header>
 <main>
   <div class="card">
     <div class="shot">
@@ -375,6 +376,7 @@ async function loadPhoto(file){
   paint(); search();
   document.getElementById("imp").focus();
 }
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 </script>
 </body>
 </html>
