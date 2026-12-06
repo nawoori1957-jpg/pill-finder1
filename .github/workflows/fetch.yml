@@ -2,6 +2,8 @@ name: 낱알 자료 받기
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 18 * * 0"   # 매주 월요일 03:17 (한국 시간)
 
 permissions:
   contents: write
@@ -71,12 +73,22 @@ jobs:
           with open("data/pills.json", "w", encoding="utf-8") as f:
               json.dump(rows, f, ensure_ascii=False)
           print("저장 완료:", len(rows), "건, 항목:", sorted(rows[0].keys()))
+
+          # 앱용 가벼운 파일 (필요한 항목만)
+          F = ["ITEM_SEQ","ITEM_NAME","ENTP_NAME","PRINT_FRONT","PRINT_BACK","DRUG_SHAPE",
+               "COLOR_CLASS1","COLOR_CLASS2","LINE_FRONT","LINE_BACK","LENG_LONG","LENG_SHORT",
+               "FORM_CODE_NAME","ITEM_IMAGE","ETC_OTC_NAME","CLASS_NAME"]
+          P = "https://nedrug.mfds.go.kr/pbp/cmn/itemImageDownload/"
+          slim = [[(str(x.get(k) or "")).replace(P, "") for k in F] for x in rows]
+          with open("data/slim.json", "w", encoding="utf-8") as f:
+              json.dump({"f": F, "img": P, "n": len(slim), "r": slim}, f, ensure_ascii=False, separators=(",", ":"))
+          print("앱용 파일 저장:", len(slim), "건")
           PY
 
       - name: 저장소에 올리기
         run: |
           git config user.name "github-actions"
           git config user.email "actions@github.com"
-          git add data/pills.json
+          git add data/pills.json data/slim.json
           git commit -m "낱알식별 자료 갱신" || echo "바뀐 것 없음"
           git push
